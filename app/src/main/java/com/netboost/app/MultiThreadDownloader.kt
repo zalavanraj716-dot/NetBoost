@@ -21,9 +21,10 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicLongArray
 
 enum class DownloadStatus {
-    CONNECTING, DOWNLOADING, PAUSED, COMPLETED, ERROR
+    SCHEDULED, CONNECTING, DOWNLOADING, PAUSED, COMPLETED, ERROR
 }
 
 data class DownloadItem(
@@ -37,7 +38,9 @@ data class DownloadItem(
     val supportsRange: Boolean = false,
     val status: DownloadStatus = DownloadStatus.CONNECTING,
     val errorMessage: String? = null,
-    val savedPath: String? = null
+    val savedPath: String? = null,
+    val savedUriString: String? = null,
+    val scheduledAtMillis: Long = 0L
 )
 
 private data class ProbeResult(
@@ -45,6 +48,11 @@ private data class ProbeResult(
     val fileName: String,
     val totalBytes: Long,
     val supportsRange: Boolean
+)
+
+private data class ExportResult(
+    val displayPath: String,
+    val uriString: String?
 )
 
 object DownloadManagerEngine {
@@ -62,29 +70,37 @@ object DownloadManagerEngine {
     val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
 
     private val jobs = ConcurrentHashMap<String, Job>()
-    private val chunkProgress = ConcurrentHashMap<String, LongArray>()
+    private val chunkProgress = ConcurrentHashMap<String, AtomicLongArray>()
     private val tempFiles = ConcurrentHashMap<String, File>()
 
-    fun startDownload(context: Context, rawUrl: String, requestedThreads: Int) {
+    fun startDownload(context: Context, rawUrl: String, requestedThreads: Int, delayMillis: Long = 0L) {
         val url = rawUrl.trim()
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
 
         val appContext = context.applicationContext
         val id = UUID.randomUUID().toString()
         val initialName = sanitizeFileName(URLUtil.guessFileName(url, null, null))
+        val targetTime = if (delayMillis > 0L) System.currentTimeMillis() + delayMillis else 0L
 
         val newItem = DownloadItem(
             id = id,
             url = url,
             fileName = initialName,
             threads = requestedThreads.coerceIn(1, 16),
-            status = DownloadStatus.CONNECTING
+            status = if (delayMillis > 0L) DownloadStatus.SCHEDULED else DownloadStatus.CONNECTING,
+            scheduledAtMillis = targetTime
         )
         _downloads.update { listOf(newItem) + it }
         DownloadForegroundService.start(appContext)
 
         val job = scope.launch {
             try {
+                if (delayMillis > 0L) {
+                    delay(delayMillis)
+                    ensureActive()
+                    updateItem(id) { it.copy(status = DownloadStatus.CONNECTING, scheduledAtMillis = 0L) }
+                }
+
                 val probe = probeUrl(url)
                 val actualThreads = if (probe.supportsRange && probe.totalBytes > 256 * 1024L) {
                     requestedThreads.coerceIn(1, 16)
@@ -99,7 +115,7 @@ object DownloadManagerEngine {
                 }
 
                 tempFiles[id] = tempFile
-                chunkProgress[id] = LongArray(actualThreads) { 0L }
+                chunkProgress[id] = AtomicLongArray(actualThreads)
 
                 updateItem(id) {
                     it.copy(
@@ -125,10 +141,17 @@ object DownloadManagerEngine {
         jobs[id] = job
     }
 
+    fun startNow(context: Context, id: String) {
+        val item = _downloads.value.find { it.id == id } ?: return
+        if (item.status != DownloadStatus.SCHEDULED) return
+        removeDownload(id)
+        startDownload(context, item.url, item.threads, 0L)
+    }
+
     fun pauseDownload(id: String) {
         jobs.remove(id)?.cancel()
         updateItem(id) {
-            if (it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.CONNECTING) {
+            if (it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.CONNECTING || it.status == DownloadStatus.SCHEDULED) {
                 it.copy(status = DownloadStatus.PAUSED, speedBytesPerSec = 0L)
             } else it
         }
@@ -180,8 +203,10 @@ object DownloadManagerEngine {
         threads: Int,
         tempFile: File
     ) = coroutineScope {
-        val offsets = chunkProgress[id] ?: LongArray(threads) { 0L }.also { chunkProgress[id] = it }
-        val downloadedAtomic = AtomicLong(offsets.sum())
+        val offsets = chunkProgress[id] ?: AtomicLongArray(threads).also { chunkProgress[id] = it }
+        var initialSum = 0L
+        for (i in 0 until offsets.length()) initialSum += offsets.get(i)
+        val downloadedAtomic = AtomicLong(initialSum)
 
         val monitorJob = launch {
             var lastBytes = downloadedAtomic.get()
@@ -209,28 +234,38 @@ object DownloadManagerEngine {
                     async(Dispatchers.IO) {
                         val start = idx * chunkSize
                         val end = if (idx == threads - 1) totalBytes - 1 else (idx + 1) * chunkSize - 1
-                        val resumeFrom = start + offsets[idx]
-                        if (resumeFrom > end) return@async
-
-                        val req = Request.Builder()
-                            .url(url)
-                            .header("User-Agent", UA)
-                            .header("Range", "bytes=$resumeFrom-$end")
-                            .build()
-
-                        client.newCall(req).execute().use { resp ->
-                            if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}")
-                            val input = resp.body?.byteStream() ?: throw RuntimeException("Empty body")
-                            RandomAccessFile(tempFile, "rw").use { raf ->
-                                raf.seek(resumeFrom)
-                                val buf = ByteArray(16 * 1024)
-                                while (isActive) {
-                                    val read = input.read(buf)
-                                    if (read == -1) break
-                                    raf.write(buf, 0, read)
-                                    offsets[idx] += read.toLong()
-                                    downloadedAtomic.addAndGet(read.toLong())
+                        var attempt = 0
+                        while (isActive) {
+                            val resumeFrom = start + offsets.get(idx)
+                            if (resumeFrom > end) break
+                            try {
+                                val req = Request.Builder()
+                                    .url(url)
+                                    .header("User-Agent", UA)
+                                    .header("Range", "bytes=$resumeFrom-$end")
+                                    .build()
+                                client.newCall(req).execute().use { resp ->
+                                    if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}")
+                                    val input = resp.body?.byteStream() ?: throw RuntimeException("Empty body")
+                                    RandomAccessFile(tempFile, "rw").use { raf ->
+                                        raf.seek(resumeFrom)
+                                        val buf = ByteArray(16 * 1024)
+                                        while (isActive) {
+                                            val read = input.read(buf)
+                                            if (read == -1) break
+                                            raf.write(buf, 0, read)
+                                            offsets.addAndGet(idx, read.toLong())
+                                            downloadedAtomic.addAndGet(read.toLong())
+                                        }
+                                    }
                                 }
+                                break
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Exception) {
+                                attempt++
+                                if (attempt >= 3) throw e
+                                delay(1500L)
                             }
                         }
                     }
@@ -246,7 +281,7 @@ object DownloadManagerEngine {
                             val read = input.read(buf)
                             if (read == -1) break
                             fos.write(buf, 0, read)
-                            offsets[0] += read.toLong()
+                            offsets.addAndGet(0, read.toLong())
                             downloadedAtomic.addAndGet(read.toLong())
                         }
                     }
@@ -256,7 +291,7 @@ object DownloadManagerEngine {
             monitorJob.cancel()
             ensureActive()
 
-            val savedPath = exportToPublicDownloads(appContext, tempFile, fileName)
+            val exported = exportToPublicDownloads(appContext, tempFile, fileName)
             tempFiles.remove(id)?.delete()
             chunkProgress.remove(id)
             jobs.remove(id)
@@ -268,7 +303,8 @@ object DownloadManagerEngine {
                     totalBytes = finalBytes,
                     speedBytesPerSec = 0L,
                     status = DownloadStatus.COMPLETED,
-                    savedPath = savedPath
+                    savedPath = exported.displayPath,
+                    savedUriString = exported.uriString
                 )
             }
         } finally {
@@ -295,17 +331,23 @@ object DownloadManagerEngine {
         } catch (_: Exception) {
         }
 
-        val headReq = Request.Builder().url(url).head().header("User-Agent", UA).build()
-        client.newCall(headReq).execute().use { resp ->
-            val finalUrl = resp.request.url.toString()
-            val name = sanitizeFileName(URLUtil.guessFileName(finalUrl, resp.header("Content-Disposition"), resp.header("Content-Type")))
-            val len = resp.header("Content-Length")?.toLongOrNull() ?: -1L
-            val accepts = resp.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
-            return ProbeResult(finalUrl, name, len, accepts && len > 0)
+        try {
+            val headReq = Request.Builder().url(url).head().header("User-Agent", UA).build()
+            client.newCall(headReq).execute().use { resp ->
+                val finalUrl = resp.request.url.toString()
+                val name = sanitizeFileName(URLUtil.guessFileName(finalUrl, resp.header("Content-Disposition"), resp.header("Content-Type")))
+                val len = resp.header("Content-Length")?.toLongOrNull() ?: -1L
+                val accepts = resp.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
+                return ProbeResult(finalUrl, name, len, accepts && len > 0)
+            }
+        } catch (_: Exception) {
         }
+
+        val fallbackName = sanitizeFileName(URLUtil.guessFileName(url, null, null))
+        return ProbeResult(url, fallbackName, -1L, false)
     }
 
-    private fun exportToPublicDownloads(context: Context, source: File, fileName: String): String {
+    private fun exportToPublicDownloads(context: Context, source: File, fileName: String): ExportResult {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val values = ContentValues().apply {
@@ -319,18 +361,21 @@ object DownloadManagerEngine {
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
-                return "Downloads/NetBoost/$fileName"
+                return ExportResult("Downloads/NetBoost/$fileName", uri.toString())
             }
         }
         val destDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "NetBoost")
         if (!destDir.exists()) destDir.mkdirs()
-        val destFile = File(destDir, fileName)
+        var destFile = File(destDir, fileName)
+        if (destFile.exists()) {
+            destFile = File(destDir, "${System.currentTimeMillis()}_$fileName")
+        }
         FileInputStream(source).use { inp -> FileOutputStream(destFile).use { out -> inp.copyTo(out) } }
-        return "Downloads/NetBoost/$fileName"
+        return ExportResult("Downloads/NetBoost/${destFile.name}", null)
     }
 
     private fun sanitizeFileName(name: String): String {
-        val clean = name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val clean = name.substringBefore("?").replace(Regex("[^a-zA-Z0-9._-]"), "_")
         return if (clean.isBlank() || clean == ".") "download_${System.currentTimeMillis()}.bin" else clean
     }
 
