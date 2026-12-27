@@ -22,8 +22,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
@@ -85,7 +87,7 @@ fun NetBoostApp() {
                 when (selectedTab) {
                     0 -> PingTesterScreen()
                     1 -> FiveGLockScreen()
-                    2 -> ModuleReadyScreen("IDM Downloader", "સ્ટેપ ૨ માં 8-16 થ્રેડ ફાસ્ટ ડાઉનલોડર ઉમેરાશે.", Icons.Rounded.Download)
+                    2 -> IdmDownloaderScreen()
                     3 -> ModuleReadyScreen("Firewall & DNS", "સ્ટેપ ૩ માં નો-રૂટ ફાયરવોલ અને કસ્ટમ DNS ઉમેરાશે.", Icons.Rounded.Shield)
                 }
             }
@@ -102,6 +104,204 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
         border = BorderStroke(1.dp, Color(0x28FFFFFF))
     ) {
         Column(Modifier.padding(16.dp), content = content)
+    }
+}
+
+@Composable
+fun IdmDownloaderScreen() {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var urlInput by remember { mutableStateOf("") }
+    var selectedThreads by remember { mutableIntStateOf(8) }
+    val downloads by DownloadManagerEngine.downloads.collectAsState()
+
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("IDM Fast Downloader", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Text("મલ્ટી-થ્રેડ સ્પીડ બૂસ્ટર (Downloads/NetBoost)", fontSize = 13.sp, color = Color(0xFF94A3B8))
+        Spacer(Modifier.height(14.dp))
+
+        GlassCard {
+            OutlinedTextField(
+                value = urlInput,
+                onValueChange = { urlInput = it },
+                placeholder = { Text("https://... ફાઈલની ડાયરેક્ટ લિંક પેસ્ટ કરો", fontSize = 13.sp, color = Color(0xFF94A3B8)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                trailingIcon = {
+                    if (urlInput.isNotEmpty()) {
+                        IconButton(onClick = { urlInput = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color(0xFF94A3B8))
+                        }
+                    } else {
+                        IconButton(onClick = {
+                            val clip = clipboard.getText()?.text
+                            if (!clip.isNullOrBlank()) urlInput = clip.trim()
+                        }) {
+                            Icon(Icons.Rounded.ContentPaste, contentDescription = "Paste", tint = Color(0xFF38BDF8))
+                        }
+                    }
+                }
+            )
+
+            Spacer(Modifier.height(12.dp))
+            Text("થ્રેડ્સ (સ્પીડ ટુકડા):", fontSize = 12.sp, color = Color(0xFF94A3B8))
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(4, 8, 16).forEach { count ->
+                    val isSelected = selectedThreads == count
+                    OutlinedButton(
+                        onClick = { selectedThreads = count },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, if (isSelected) Color(0xFF38BDF8) else Color(0x38FFFFFF)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (isSelected) Color(0x3338BDF8) else Color.Transparent,
+                            contentColor = if (isSelected) Color(0xFF38BDF8) else Color(0xFFCBD5E1)
+                        )
+                    ) {
+                        Text("${count}x", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    val trimmed = urlInput.trim()
+                    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                        DownloadManagerEngine.startDownload(context, trimmed, selectedThreads)
+                        urlInput = ""
+                    } else {
+                        Toast.makeText(context, "સાચી http/https લિંક નાખો", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8))
+            ) {
+                Icon(Icons.Rounded.Download, null, tint = Color(0xFF070B14))
+                Spacer(Modifier.width(8.dp))
+                Text("ફાસ્ટ ડાઉનલોડ શરૂ કરો", color = Color(0xFF070B14), fontWeight = FontWeight.Bold)
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        if (downloads.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("હજી કોઈ ડાઉનલોડ નથી.", color = Color(0xFF64748B), fontSize = 14.sp)
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(downloads, key = { it.id }) { item ->
+                    DownloadItemCard(
+                        item = item,
+                        onPause = { DownloadManagerEngine.pauseDownload(item.id) },
+                        onResume = { DownloadManagerEngine.resumeDownload(context, item.id) },
+                        onDelete = { DownloadManagerEngine.removeDownload(item.id) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DownloadItemCard(
+    item: DownloadItem,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val progress = if (item.totalBytes > 0) {
+        (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val percent = (progress * 100).toInt()
+
+    val statusColor = when (item.status) {
+        DownloadStatus.DOWNLOADING -> Color(0xFF38BDF8)
+        DownloadStatus.COMPLETED -> Color(0xFF4ADE80)
+        DownloadStatus.PAUSED -> Color(0xFFFACC15)
+        DownloadStatus.ERROR -> Color(0xFFF87171)
+        DownloadStatus.CONNECTING -> Color(0xFF94A3B8)
+    }
+
+    GlassCard {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    item.fileName,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "${item.status.name} • ${item.threads}x Thread",
+                    fontSize = 11.sp,
+                    color = statusColor,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Row {
+                if (item.status == DownloadStatus.DOWNLOADING) {
+                    IconButton(onClick = onPause) {
+                        Icon(Icons.Rounded.Pause, "Pause", tint = Color(0xFFFACC15))
+                    }
+                } else if (item.status == DownloadStatus.PAUSED || item.status == DownloadStatus.ERROR) {
+                    IconButton(onClick = onResume) {
+                        Icon(Icons.Rounded.PlayArrow, "Resume", tint = Color(0xFF4ADE80))
+                    }
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.Delete, "Delete", tint = Color(0xFFF87171))
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        if (item.status == DownloadStatus.CONNECTING || (item.status == DownloadStatus.DOWNLOADING && item.totalBytes <= 0)) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(6.dp),
+                color = Color(0xFF38BDF8),
+                trackColor = Color(0x28FFFFFF)
+            )
+        } else {
+            LinearProgressIndicator(
+                progress = { if (item.status == DownloadStatus.COMPLETED) 1f else progress },
+                modifier = Modifier.fillMaxWidth().height(6.dp),
+                color = statusColor,
+                trackColor = Color(0x28FFFFFF)
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            val sizeText = if (item.totalBytes > 0) {
+                "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)} ($percent%)"
+            } else {
+                formatBytes(item.downloadedBytes)
+            }
+            Text(sizeText, fontSize = 12.sp, color = Color(0xFFCBD5E1))
+            if (item.status == DownloadStatus.DOWNLOADING) {
+                Text("${formatBytes(item.speedBytesPerSec)}/s", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
+            }
+        }
+
+        if (!item.savedPath.isNullOrBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text("સેવ થયું: ${item.savedPath}", fontSize = 11.sp, color = Color(0xFF4ADE80))
+        }
+        if (!item.errorMessage.isNullOrBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text("એરર: ${item.errorMessage}", fontSize = 11.sp, color = Color(0xFFF87171))
+        }
     }
 }
 
