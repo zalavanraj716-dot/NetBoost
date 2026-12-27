@@ -81,15 +81,14 @@ object DownloadManagerEngine {
             status = DownloadStatus.CONNECTING
         )
         _downloads.update { listOf(newItem) + it }
+        DownloadForegroundService.start(appContext)
 
         val job = scope.launch {
             try {
                 val probe = probeUrl(url)
                 val actualThreads = if (probe.supportsRange && probe.totalBytes > 256 * 1024L) {
                     requestedThreads.coerceIn(1, 16)
-                } else {
-                    1
-                }
+                } else 1
 
                 val workDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: appContext.filesDir
                 if (!workDir.exists()) workDir.mkdirs()
@@ -114,24 +113,12 @@ object DownloadManagerEngine {
                     )
                 }
 
-                runDownloadWorkers(
-                    appContext = appContext,
-                    id = id,
-                    url = probe.finalUrl,
-                    fileName = probe.fileName,
-                    totalBytes = probe.totalBytes,
-                    threads = actualThreads,
-                    tempFile = tempFile
-                )
+                runDownloadWorkers(appContext, id, probe.finalUrl, probe.fileName, probe.totalBytes, actualThreads, tempFile)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
                 updateItem(id) {
-                    it.copy(
-                        status = DownloadStatus.ERROR,
-                        speedBytesPerSec = 0L,
-                        errorMessage = e.message ?: "ડાઉનલોડ ફેલ થયું"
-                    )
+                    it.copy(status = DownloadStatus.ERROR, speedBytesPerSec = 0L, errorMessage = e.message ?: "ડાઉનલોડ ફેલ થયું")
                 }
             }
         }
@@ -162,26 +149,15 @@ object DownloadManagerEngine {
         }
 
         updateItem(id) { it.copy(status = DownloadStatus.DOWNLOADING, errorMessage = null) }
+        DownloadForegroundService.start(appContext)
         val job = scope.launch {
             try {
-                runDownloadWorkers(
-                    appContext = appContext,
-                    id = id,
-                    url = item.url,
-                    fileName = item.fileName,
-                    totalBytes = item.totalBytes,
-                    threads = item.threads,
-                    tempFile = tempFile
-                )
+                runDownloadWorkers(appContext, id, item.url, item.fileName, item.totalBytes, item.threads, tempFile)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
                 updateItem(id) {
-                    it.copy(
-                        status = DownloadStatus.ERROR,
-                        speedBytesPerSec = 0L,
-                        errorMessage = e.message ?: "રીઝ્યુમ ફેલ થયું"
-                    )
+                    it.copy(status = DownloadStatus.ERROR, speedBytesPerSec = 0L, errorMessage = e.message ?: "રીઝ્યુમ ફેલ થયું")
                 }
             }
         }
@@ -229,7 +205,7 @@ object DownloadManagerEngine {
         try {
             if (threads > 1 && totalBytes > 0) {
                 val chunkSize = totalBytes / threads
-                val tasks = (0 until threads).map { idx ->
+                (0 until threads).map { idx ->
                     async(Dispatchers.IO) {
                         val start = idx * chunkSize
                         val end = if (idx == threads - 1) totalBytes - 1 else (idx + 1) * chunkSize - 1
@@ -243,11 +219,8 @@ object DownloadManagerEngine {
                             .build()
 
                         client.newCall(req).execute().use { resp ->
-                            if (!resp.isSuccessful) {
-                                throw RuntimeException("HTTP ${resp.code}")
-                            }
-                            val body = resp.body ?: throw RuntimeException("Empty body")
-                            val input = body.byteStream()
+                            if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}")
+                            val input = resp.body?.byteStream() ?: throw RuntimeException("Empty body")
                             RandomAccessFile(tempFile, "rw").use { raf ->
                                 raf.seek(resumeFrom)
                                 val buf = ByteArray(16 * 1024)
@@ -261,17 +234,12 @@ object DownloadManagerEngine {
                             }
                         }
                     }
-                }
-                tasks.awaitAll()
+                }.awaitAll()
             } else {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", UA)
-                    .build()
+                val req = Request.Builder().url(url).header("User-Agent", UA).build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}")
-                    val body = resp.body ?: throw RuntimeException("Empty body")
-                    val input = body.byteStream()
+                    val input = resp.body?.byteStream() ?: throw RuntimeException("Empty body")
                     FileOutputStream(tempFile).use { fos ->
                         val buf = ByteArray(16 * 1024)
                         while (isActive) {
@@ -310,20 +278,12 @@ object DownloadManagerEngine {
 
     private fun probeUrl(url: String): ProbeResult {
         try {
-            val rangeReq = Request.Builder()
-                .url(url)
-                .header("User-Agent", UA)
-                .header("Range", "bytes=0-0")
-                .build()
+            val rangeReq = Request.Builder().url(url).header("User-Agent", UA).header("Range", "bytes=0-0").build()
             client.newCall(rangeReq).execute().use { resp ->
                 val finalUrl = resp.request.url.toString()
-                val disp = resp.header("Content-Disposition")
-                val mime = resp.header("Content-Type")
-                val name = sanitizeFileName(URLUtil.guessFileName(finalUrl, disp, mime))
-
+                val name = sanitizeFileName(URLUtil.guessFileName(finalUrl, resp.header("Content-Disposition"), resp.header("Content-Type")))
                 if (resp.code == 206) {
-                    val contentRange = resp.header("Content-Range")
-                    val total = contentRange?.substringAfterLast("/")?.toLongOrNull() ?: -1L
+                    val total = resp.header("Content-Range")?.substringAfterLast("/")?.toLongOrNull() ?: -1L
                     return ProbeResult(finalUrl, name, total, total > 0)
                 }
                 if (resp.isSuccessful) {
@@ -338,9 +298,7 @@ object DownloadManagerEngine {
         val headReq = Request.Builder().url(url).head().header("User-Agent", UA).build()
         client.newCall(headReq).execute().use { resp ->
             val finalUrl = resp.request.url.toString()
-            val disp = resp.header("Content-Disposition")
-            val mime = resp.header("Content-Type")
-            val name = sanitizeFileName(URLUtil.guessFileName(finalUrl, disp, mime))
+            val name = sanitizeFileName(URLUtil.guessFileName(finalUrl, resp.header("Content-Disposition"), resp.header("Content-Type")))
             val len = resp.header("Content-Length")?.toLongOrNull() ?: -1L
             val accepts = resp.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
             return ProbeResult(finalUrl, name, len, accepts && len > 0)
@@ -357,9 +315,7 @@ object DownloadManagerEngine {
             }
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             if (uri != null) {
-                resolver.openOutputStream(uri)?.use { out ->
-                    FileInputStream(source).use { inp -> inp.copyTo(out) }
-                }
+                resolver.openOutputStream(uri)?.use { out -> FileInputStream(source).use { inp -> inp.copyTo(out) } }
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
@@ -369,9 +325,7 @@ object DownloadManagerEngine {
         val destDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "NetBoost")
         if (!destDir.exists()) destDir.mkdirs()
         val destFile = File(destDir, fileName)
-        FileInputStream(source).use { inp ->
-            FileOutputStream(destFile).use { out -> inp.copyTo(out) }
-        }
+        FileInputStream(source).use { inp -> FileOutputStream(destFile).use { out -> inp.copyTo(out) } }
         return "Downloads/NetBoost/$fileName"
     }
 
