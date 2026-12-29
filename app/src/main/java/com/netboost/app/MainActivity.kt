@@ -160,11 +160,14 @@ fun NetBoostProApp() {
     val palette = if (isDark) DarkGlassPalette else LightGlassPalette
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
     val sharedUrl by SharedLinkBus.incomingUrl.collectAsState()
+
+    LaunchedEffect(Unit) { AppUpdater.checkForUpdate(context, silent = true) }
 
     LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank()) {
-            selectedTab = 2 // Jump to IDM tab automatically
+            selectedTab = 2
         }
     }
 
@@ -216,26 +219,35 @@ fun NetBoostProApp() {
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text("NetBoost Pro", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                                Text("v2.0 • Network & Speed Suite", fontSize = 10.sp, color = palette.textSecondary)
+                                Text("v2.2 • Network & Speed Suite", fontSize = 10.sp, color = palette.textSecondary)
                             }
                         }
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                isDark = !isDark
-                                sp.edit().putBoolean("dark_mode", isDark).apply()
-                            },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(palette.cardBg)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                contentDescription = "Theme",
-                                tint = palette.accent,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            TopUpdateButton(onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showUpdateDialog = true
+                            })
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    isDark = !isDark
+                                    sp.edit().putBoolean("dark_mode", isDark).apply()
+                                },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.cardBg)
+                            ) {
+                                Icon(
+                                    if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                    contentDescription = "Theme",
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 },
@@ -269,6 +281,9 @@ fun NetBoostProApp() {
                         2 -> IdmDownloaderScreen()
                         3 -> FirewallScreen()
                         4 -> FiveGToolsScreen()
+                    }
+                    if (showUpdateDialog) {
+                        UpdateDialog(onDismiss = { showUpdateDialog = false })
                     }
                 }
             }
@@ -340,7 +355,6 @@ fun DashboardScreen(onOpenTab: (Int) -> Unit) {
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Premium Speedometer Card
         GlassCard {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -436,7 +450,6 @@ fun DashboardScreen(onOpenTab: (Int) -> Unit) {
             }
         }
 
-        // Live Sparkline Graph
         GlassCard {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("લાઈવ ટ્રાફિક ગ્રાફ", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = g.textPrimary)
@@ -456,7 +469,6 @@ fun DashboardScreen(onOpenTab: (Int) -> Unit) {
             }
         }
 
-        // Floating Speed Pill & Notification Monitor
         GlassCard {
             Text("સ્પીડ મોનિટર ટૂલ્સ", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = g.textPrimary)
             Spacer(Modifier.height(10.dp))
@@ -491,7 +503,6 @@ fun DashboardScreen(onOpenTab: (Int) -> Unit) {
             }
         }
 
-        // Quick Shortcuts Row
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassCard(modifier = Modifier.weight(1f).clickable { onOpenTab(2) }) {
                 Icon(Icons.Rounded.Download, null, tint = g.accent)
@@ -937,7 +948,7 @@ fun FirewallScreen() {
     val blockedPackages by VpnStateHolder.blockedPackages.collectAsState()
     val gamingWhitelist by VpnStateHolder.gamingWhitelist.collectAsState()
 
-    var modeTab by remember { mutableIntStateOf(0) } // 0 = Blocklist, 1 = Gaming Whitelist
+    var modeTab by remember { mutableIntStateOf(0) }
     var pendingAction by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showSystemApps by remember { mutableStateOf(false) }
@@ -1164,139 +1175,6 @@ fun FirewallScreen() {
                 }
             }
         }
-    }
-}
-
-@Composable
-fun FiveGToolsScreen() {
-    val context = LocalContext.current
-    val g = LocalGlass.current
-    var info by remember { mutableStateOf(readNetworkStatus(context)) }
-
-    val phonePermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        info = readNetworkStatus(context)
-    }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            info = readNetworkStatus(context)
-            delay(3000)
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        GlassCard {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text("લાઈવ સિગ્નલ અને નેટવર્ક", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = g.textPrimary)
-                    Text("${info.operatorName} • ${info.transportLabel}", fontSize = 12.sp, color = g.textSecondary)
-                }
-                Box(
-                    Modifier.clip(RoundedCornerShape(12.dp)).background(g.accentGlow).padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(info.radioGen, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = g.accent)
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-            val qualityText = when (info.signalLevel) {
-                4 -> "Excellent (શ્રેષ્ઠ)"
-                3 -> "Good (સારું)"
-                2 -> "Moderate (મધ્યમ)"
-                1 -> "Weak (નબળું)"
-                else -> "અજ્ઞાત"
-            }
-            val sigColor = when (info.signalLevel) {
-                4, 3 -> g.success
-                2 -> g.warning
-                else -> g.danger
-            }
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("સિગ્નલ ગુણવત્તા: $qualityText", fontSize = 13.sp, color = sigColor, fontWeight = FontWeight.SemiBold)
-                Text(if (info.signalDbm != null) "${info.signalDbm} dBm" else "${info.signalLevel}/4 બાર", fontSize = 13.sp, color = g.textPrimary, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.height(6.dp))
-            LinearProgressIndicator(
-                progress = { (info.signalLevel / 4f).coerceIn(0.1f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(50)),
-                color = sigColor,
-                trackColor = g.cardBorder
-            )
-
-            Spacer(Modifier.height(12.dp))
-            Text("Link Bandwidth: ${info.linkDownMbps} Mbps", fontSize = 12.sp, color = g.textSecondary)
-            Text("IPv4: ${info.ipv4}", fontSize = 12.sp, color = g.textSecondary)
-            Text("IPv6: ${info.ipv6}", fontSize = 11.sp, color = g.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-
-            if (!info.hasPhonePermission) {
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = { phonePermLauncher.launch(Manifest.permission.READ_PHONE_STATE) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, g.accent)
-                ) {
-                    Text("ચોક્કસ 5G NR / 4G LTE જોવા પરવાનગી આપો", fontSize = 12.sp, color = g.accent)
-                }
-            }
-        }
-
-        GlassCard {
-            Text("5G / LTE Network Lock", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = g.textPrimary)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "• Hidden RadioInfo ખૂલે તો 'Set Preferred Network Type' માં 'NR Only' (માત્ર 5G) અથવા 'NR/LTE' પસંદ કરો.\n" +
-                    "• જો Jio 5G અટકી જાય તો Airplane Mode 5 સેકન્ડ ON-OFF કરવાથી નવું 5G ટાવર સિગ્નલ મળી જાય છે.",
-                fontSize = 12.sp,
-                color = g.textSecondary,
-                lineHeight = 18.sp
-            )
-            Spacer(Modifier.height(12.dp))
-            Button(
-                onClick = { openRadioInfoSafe(context) },
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = g.accent)
-            ) {
-                Icon(Icons.Rounded.SignalCellularAlt, null, tint = Color(0xFF070B14))
-                Spacer(Modifier.width(8.dp))
-                Text("5G Lock / RadioInfo ખોલો", color = Color(0xFF070B14), fontWeight = FontWeight.Bold)
-            }
-        }
-
-        GlassCard {
-            Text("ક્વિક નેટવર્ક શોર્ટકટ્સ", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = g.textPrimary)
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        try { context.startActivity(Intent(Settings.ACTION_NETWORK_OPERATOR_SETTINGS)) }
-                        catch (_: Exception) { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) }
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, g.accent)
-                ) { Text("SIM / Network", fontSize = 12.sp, color = g.accent) }
-
-                OutlinedButton(
-                    onClick = {
-                        try { context.startActivity(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)) }
-                        catch (_: Exception) { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) }
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, g.accent)
-                ) { Text("Signal Reset", fontSize = 12.sp, color = g.accent) }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
     }
 }
 
