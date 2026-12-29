@@ -27,11 +27,58 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
+data class NetworkModeOption(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val radioInfoLabel: String,
+    val rootModeCode: Int,
+    val isPrimary: Boolean = false
+)
+
+data class BandOption(
+    val id: String,
+    val code: String,
+    val freq: String,
+    val speedTag: String,
+    val is5G: Boolean,
+    val isDefault: Boolean = false
+)
+
+val ALL_NETWORK_MODES = listOf(
+    NetworkModeOption("nr_only", "NR only", "Only 5G Lock", "NR only", 23, isPrimary = true),
+    NetworkModeOption("nr_lte", "NR/LTE", "5G + 4G Fast", "NR/LTE", 24, isPrimary = true),
+    NetworkModeOption("lte_only", "LTE only", "Only 4G Lock", "LTE only", 11, isPrimary = true),
+    NetworkModeOption("default_auto", "Default (Auto)", "NR/LTE/GSM/WCDMA", "NR/LTE/GSM/WCDMA", 26, isPrimary = true),
+    NetworkModeOption("nr_lte_wcdma", "NR/LTE/WCDMA", "5G + 4G + 3G", "NR/LTE/WCDMA", 28),
+    NetworkModeOption("nr_lte_td", "NR/LTE/TDSCDMA", "5G + 4G + TD", "NR/LTE/TDSCDMA", 29),
+    NetworkModeOption("nr_lte_td_gsm", "NR/LTE/TDSCDMA/GSM", "5G/4G/TD/2G", "NR/LTE/TDSCDMA/GSM", 30),
+    NetworkModeOption("nr_lte_td_wcdma", "NR/LTE/TDSCDMA/WCDMA", "5G/4G/TD/3G", "NR/LTE/TDSCDMA/WCDMA", 31),
+    NetworkModeOption("nr_lte_all", "NR/LTE/TDSCDMA/GSM/WCDMA", "All Modes", "NR/LTE/TDSCDMA/GSM/WCDMA", 32),
+    NetworkModeOption("lte_wcdma", "LTE/WCDMA", "4G + 3G", "LTE/WCDMA", 12),
+    NetworkModeOption("lte_gsm_wcdma", "LTE/GSM/WCDMA", "4G Auto", "LTE/GSM/WCDMA", 9)
+)
+
+val HIGH_MBPS_BANDS = listOf(
+    BandOption("band_default", "Default (Auto)", "All 5G + 4G Bands", "Auto CA", is5G = true, isDefault = true),
+    BandOption("n78", "5G n78", "3500 MHz", "Ultra High Mbps", is5G = true),
+    BandOption("n28", "5G n28", "700 MHz", "Strong Indoor 5G", is5G = true),
+    BandOption("n77", "5G n77", "3700 MHz", "High Speed C-Band", is5G = true),
+    BandOption("n41", "5G n41", "2500 MHz", "Fast Mid-Band", is5G = true),
+    BandOption("n258", "5G n258", "26 GHz", "mmWave Max", is5G = true),
+    BandOption("b40", "4G Band 40", "2300 MHz", "High Mbps 4G", is5G = false),
+    BandOption("b3", "4G Band 3", "1800 MHz", "Fast Balanced", is5G = false),
+    BandOption("b41", "4G Band 41", "2500 MHz", "High Speed TDD", is5G = false),
+    BandOption("b1", "4G Band 1", "2100 MHz", "Fast FDD", is5G = false),
+    BandOption("b5", "4G Band 5", "850 MHz", "Indoor Range", is5G = false),
+    BandOption("b8", "4G Band 8", "900 MHz", "Wide Coverage", is5G = false)
+)
+
 data class NetworkStatusInfo(
-    val transportLabel: String = "ઓફલાઈન",
-    val operatorName: String = "ઉપલબ્ધ નથી",
+    val transportLabel: String = "Offline",
+    val operatorName: String = "Unknown",
     val radioGen: String = "Unknown",
-    val signalLevel: Int = 0, // 0..4
+    val signalLevel: Int = 0,
     val signalDbm: Int? = null,
     val ipv4: String = "-",
     val ipv6: String = "-",
@@ -41,7 +88,7 @@ data class NetworkStatusInfo(
 
 data class SpeedTestState(
     val isRunning: Boolean = false,
-    val phase: String = "ટેસ્ટ કરવા માટે તૈયાર",
+    val phase: String = "Ready for test",
     val liveMbps: Double = 0.0,
     val peakMbps: Double = 0.0,
     val pingMs: Long = 0L,
@@ -64,7 +111,7 @@ object SpeedTestEngine {
     fun startTest() {
         if (_state.value.isRunning) return
         activeJob = scope.launch {
-            _state.value = SpeedTestState(isRunning = true, phase = "પિંગ અને જિટર મપાઈ રહ્યું છે...", progress = 0.1f)
+            _state.value = SpeedTestState(isRunning = true, phase = "Testing Ping & Jitter...", progress = 0.1f)
             try {
                 val pings = mutableListOf<Long>()
                 repeat(5) {
@@ -80,11 +127,11 @@ object SpeedTestEngine {
                 _state.value = _state.value.copy(
                     pingMs = avgPing.coerceAtLeast(0L),
                     jitterMs = jitter,
-                    phase = "4-થ્રેડ ડાઉનલોડ સ્પીડ ટેસ્ટ ચાલુ છે...",
+                    phase = "4-Thread Download Test...",
                     progress = 0.25f
                 )
 
-                val totalTarget = 10_000_000L // 10 MB (4 x 2.5 MB)
+                val totalTarget = 10_000_000L
                 val downloaded = AtomicLong(0L)
                 val startTime = System.currentTimeMillis()
                 var peak = 0.0
@@ -128,19 +175,19 @@ object SpeedTestEngine {
                 if (finalMbps > peak) peak = finalMbps
                 _state.value = _state.value.copy(
                     isRunning = false,
-                    phase = "ટેસ્ટ પૂર્ણ થયું",
+                    phase = "Test Completed",
                     liveMbps = finalMbps,
                     peakMbps = peak,
                     progress = 1f,
                     error = null
                 )
             } catch (ce: CancellationException) {
-                _state.value = _state.value.copy(isRunning = false, phase = "ટેસ્ટ બંધ કર્યું", progress = 0f)
+                _state.value = _state.value.copy(isRunning = false, phase = "Stopped", progress = 0f)
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     isRunning = false,
-                    phase = "ટેસ્ટ ફેલ થયું",
-                    error = e.message ?: "ઇન્ટરનેટ ચેક કરો"
+                    phase = "Test Failed",
+                    error = e.message ?: "Check internet"
                 )
             }
         }
@@ -163,17 +210,17 @@ fun readNetworkStatus(context: Context): NetworkStatusInfo {
     val caps = if (active != null) cm.getNetworkCapabilities(active) else null
 
     val transport = when {
-        caps == null -> "ઓફલાઈન"
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi કનેક્ટેડ"
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "મોબાઈલ ડેટા"
+        caps == null -> "Offline"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile Data"
         caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
-        else -> "કનેક્ટેડ"
+        else -> "Connected"
     }
     val linkDownMbps = (caps?.linkDownstreamBandwidthKbps ?: 0) / 1000
 
     val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
-    var operator = "અજ્ઞાત"
-    var radioGen = if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) "Wi-Fi" else "મોબાઈલ"
+    var operator = "Unknown"
+    var radioGen = if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) "Wi-Fi" else "Mobile"
     var level = 0
     var dbm: Int? = null
 
@@ -193,6 +240,16 @@ fun readNetworkStatus(context: Context): NetworkStatusInfo {
                     }
                 }
             }
+        }
+
+        if (dbm != null) {
+            val dbmLevel = when {
+                dbm >= -85 -> 4
+                dbm >= -98 -> 3
+                dbm >= -108 -> 2
+                else -> 1
+            }
+            if (dbmLevel > level) level = dbmLevel
         }
 
         if (hasPerm) {
@@ -240,6 +297,72 @@ fun readNetworkStatus(context: Context): NetworkStatusInfo {
     )
 }
 
+fun tryRootApplyMode(modeCode: Int): Boolean {
+    return try {
+        val proc = Runtime.getRuntime().exec(
+            arrayOf(
+                "su", "-c",
+                "settings put global preferred_network_mode $modeCode && settings put global preferred_network_mode1 $modeCode"
+            )
+        )
+        proc.waitFor() == 0
+    } catch (_: Exception) {
+        false
+    }
+}
+
+fun applyNetworkModeQuick(context: Context, option: NetworkModeOption) {
+    context.getSharedPreferences("netboost_5g", Context.MODE_PRIVATE)
+        .edit().putString("selected_mode_id", option.id).apply()
+
+    // Try silent root apply first if device is rooted
+    if (tryRootApplyMode(option.rootModeCode)) {
+        Toast.makeText(context, "${option.title} Root thi apply thai gayu!", Toast.LENGTH_SHORT).show()
+        return
+    }
+
+    val autoEnabled = ModeAutoClicker.isServiceEnabled(context)
+    if (autoEnabled) {
+        ModeAutoClicker.arm(option.radioInfoLabel)
+        Toast.makeText(context, "Auto-Select: ${option.radioInfoLabel}...", Toast.LENGTH_SHORT).show()
+    } else {
+        Toast.makeText(context, "Dropdown mathi '${option.radioInfoLabel}' select karo", Toast.LENGTH_LONG).show()
+    }
+    openRadioInfoSafe(context)
+}
+
+fun openBandSelectionMenu(context: Context, band: BandOption) {
+    context.getSharedPreferences("netboost_5g", Context.MODE_PRIVATE)
+        .edit().putString("selected_band_id", band.id).apply()
+
+    val msg = if (band.isDefault) {
+        "Band menu mathi 'Automatic / All Bands' select karo"
+    } else {
+        "Target Band: ${band.code} (${band.freq} - ${band.speedTag})"
+    }
+
+    val bandIntents = listOf(
+        Intent(Intent.ACTION_MAIN).setClassName("com.samsung.android.app.telephonyui", "com.samsung.android.app.telephonyui.hiddennetworksetting.MainActivity"),
+        Intent(Intent.ACTION_MAIN).setClassName("com.samsung.android.app.telephonyui", "com.samsung.android.app.telephonyui.netsettings.ui.BandSelectionActivity"),
+        Intent(Intent.ACTION_MAIN).setClassName("com.mediatek.engineermode", "com.mediatek.engineermode.bandselect.BandSelect"),
+        Intent(Intent.ACTION_MAIN).setClassName("com.mediatek.engineermode", "com.mediatek.engineermode.EngineerMode"),
+        Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.BandMode")
+    )
+
+    for (intent in bandIntents) {
+        try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            return
+        } catch (_: Exception) {
+        }
+    }
+
+    Toast.makeText(context, "$msg (Band Menu lock che -> RadioInfo khulyu)", Toast.LENGTH_LONG).show()
+    openRadioInfoSafe(context)
+}
+
 fun openRadioInfoSafe(context: Context) {
     val intents = listOf(
         Intent(Intent.ACTION_MAIN).setClassName("com.android.phone", "com.android.phone.settings.RadioInfo"),
@@ -254,11 +377,11 @@ fun openRadioInfoSafe(context: Context) {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(i)
             if (idx >= 2) {
-                Toast.makeText(context, "આ ફોનમાં Hidden RadioInfo લોક છે, Network Settings ખોલ્યું છે", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "Hidden RadioInfo lock che, Network Settings khulyu", Toast.LENGTH_LONG).show()
             }
             return
         } catch (_: Exception) {
         }
     }
-    Toast.makeText(context, "સેટિંગ્સ ખોલવામાં તકલીફ આવી", Toast.LENGTH_SHORT).show()
+    Toast.makeText(context, "Settings kholvama taklif aavi", Toast.LENGTH_SHORT).show()
 }

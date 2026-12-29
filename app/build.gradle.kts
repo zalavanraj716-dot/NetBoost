@@ -9,8 +9,8 @@ android {
         applicationId = "com.netboost.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "2.0"
+        versionCode = 5
+        versionName = "2.1"
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {
