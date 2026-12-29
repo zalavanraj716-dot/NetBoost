@@ -22,11 +22,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 
 @Composable
@@ -36,7 +36,6 @@ fun FiveGToolsScreen() {
     val prefs = remember { context.getSharedPreferences("netboost_5g", Context.MODE_PRIVATE) }
 
     var selectedModeId by remember { mutableStateOf(prefs.getString("selected_mode_id", "default_auto") ?: "default_auto") }
-    var selectedBandId by remember { mutableStateOf(prefs.getString("selected_band_id", "band_default") ?: "band_default") }
     var showAllModes by remember { mutableStateOf(false) }
     var autoSelectEnabled by remember { mutableStateOf(ModeAutoClicker.isServiceEnabled(context)) }
     var info by remember { mutableStateOf(readNetworkStatus(context)) }
@@ -63,7 +62,7 @@ fun FiveGToolsScreen() {
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. TOP QUICK NETWORK MODE BUTTONS (NR, LTE, Default & All Modes)
+        // 1. TOP QUICK NETWORK MODE BUTTONS
         GlassCard {
             Row(
                 Modifier.fillMaxWidth(),
@@ -72,7 +71,7 @@ fun FiveGToolsScreen() {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("Network Mode Quick Lock", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = g.textPrimary)
-                    Text("NR, LTE, Default - 1-Tap Switch", fontSize = 11.sp, color = g.textSecondary)
+                    Text("NR only, NR/LTE, LTE only & Default", fontSize = 11.sp, color = g.textSecondary)
                 }
                 Box(
                     Modifier
@@ -86,7 +85,6 @@ fun FiveGToolsScreen() {
 
             Spacer(Modifier.height(10.dp))
 
-            // Auto-Select Helper Status Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -112,7 +110,7 @@ fun FiveGToolsScreen() {
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (autoSelectEnabled) "1-Tap Auto-Select: ON" else "1-Tap Auto-Select ON karo (Optional)",
+                        if (autoSelectEnabled) "1-Tap Auto-Select: ON" else "1-Tap Auto-Select ON karo",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (autoSelectEnabled) g.success else g.textPrimary
@@ -126,9 +124,23 @@ fun FiveGToolsScreen() {
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
+            if (!autoSelectEnabled) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Samsung ma Accessibility lock batave to pahela App Info -> 3 dots -> Allow restricted settings karo:",
+                    fontSize = 10.sp,
+                    color = g.textSecondary
+                )
+                TextButton(
+                    onClick = { openAppInfoForRestrictedSettings(context) },
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    Text("App Info (Restricted Settings) Kholo", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = g.accent)
+                }
+            }
 
-            // Primary 4 buttons: NR only, NR/LTE, LTE only, Default
+            Spacer(Modifier.height(10.dp))
+
             primaryModes.chunked(2).forEach { rowItems ->
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -180,7 +192,6 @@ fun FiveGToolsScreen() {
                 }
             }
 
-            // Expand / Collapse all RadioInfo modes
             TextButton(
                 onClick = { showAllModes = !showAllModes },
                 modifier = Modifier.fillMaxWidth()
@@ -235,93 +246,54 @@ fun FiveGToolsScreen() {
             }
         }
 
-        // 2. HIGH-MBPS 5G & 4G BANDS + DEFAULT
+        // 2. HONEST SAMSUNG / ANDROID BAND & SERVICEMODE TOOLS
         GlassCard {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("High-Mbps 5G / 4G Bands", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = g.textPrimary)
-                    Text("Fast speed bands + Default Auto reset", fontSize = 11.sp, color = g.textSecondary)
+                    Text("Band Check & ServiceMode", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = g.textPrimary)
+                    Text("Non-root app direct band lock nathi kari sakti; Samsung dialer tools vapro", fontSize = 11.sp, color = g.textSecondary)
                 }
                 Icon(Icons.Rounded.CellTower, null, tint = g.accent)
             }
 
             Spacer(Modifier.height(10.dp))
 
-            // Default All Bands button on top full-width
-            val defaultBand = HIGH_MBPS_BANDS.first()
-            val isDefBandSel = selectedBandId == defaultBand.id
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        selectedBandId = defaultBand.id
-                        openBandSelectionMenu(context, defaultBand)
-                    },
-                shape = RoundedCornerShape(14.dp),
-                color = if (isDefBandSel) g.success.copy(alpha = 0.2f) else Color.Transparent,
-                border = BorderStroke(1.2.dp, if (isDefBandSel) g.success else g.cardBorder)
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { openDialerCode(context, "*#0011#") },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, g.accent)
                 ) {
-                    Column {
-                        Text(
-                            defaultBand.code,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDefBandSel) g.success else g.textPrimary
-                        )
-                        Text("${defaultBand.freq} • Carrier Aggregation", fontSize = 11.sp, color = g.textSecondary)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("*#0011#", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = g.accent)
+                        Text("Live Band Info", fontSize = 9.sp, color = g.textSecondary)
                     }
-                    Text("RESET", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = g.success)
+                }
+                OutlinedButton(
+                    onClick = { openDialerCode(context, "*#2263#") },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, g.warning)
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("*#2263#", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = g.warning)
+                        Text("Band Menu*", fontSize = 9.sp, color = g.textSecondary)
+                    }
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-            Text("5G NR Bands (High Mbps)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = g.accent)
-            Spacer(Modifier.height(6.dp))
-
-            HIGH_MBPS_BANDS.filter { it.is5G && !it.isDefault }.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pair.forEach { band ->
-                        BandTile(
-                            band = band,
-                            selected = selectedBandId == band.id,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                selectedBandId = band.id
-                                openBandSelectionMenu(context, band)
-                            }
-                        )
-                    }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-
-            Spacer(Modifier.height(4.dp))
-            Text("4G LTE Bands (High Mbps)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = g.warning)
-            Spacer(Modifier.height(6.dp))
-
-            HIGH_MBPS_BANDS.filter { !it.is5G }.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pair.forEach { band ->
-                        BandTile(
-                            band = band,
-                            selected = selectedBandId == band.id,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                selectedBandId = band.id
-                                openBandSelectionMenu(context, band)
-                            }
-                        )
-                    }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = g.cardBg,
+                border = BorderStroke(1.dp, g.cardBorder)
+            ) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Jio Best Speed Bands Guide (if *#2263# opens):", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = g.textPrimary)
+                    Text("• 5G Max Speed: n78 (3500 MHz) | Best Indoor: n28 (700 MHz)", fontSize = 10.sp, color = g.accent)
+                    Text("• 4G Max Speed: B40 (2300 MHz) | Balanced: B3 (1800 MHz)", fontSize = 10.sp, color = g.warning)
+                    Text("• Reset: Automatic / All Bands Select", fontSize = 10.sp, color = g.success)
                 }
             }
         }
@@ -413,38 +385,5 @@ fun FiveGToolsScreen() {
             }
         }
         Spacer(Modifier.height(8.dp))
-    }
-}
-
-@Composable
-private fun BandTile(
-    band: BandOption,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val g = LocalGlass.current
-    val highlight = if (band.is5G) g.accent else g.warning
-    Surface(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) highlight.copy(alpha = 0.2f) else Color.Transparent,
-        border = BorderStroke(1.dp, if (selected) highlight else g.cardBorder)
-    ) {
-        Column(Modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    band.code,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (selected) highlight else g.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(band.freq, fontSize = 10.sp, color = g.textSecondary)
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(band.speedTag, fontSize = 10.sp, color = highlight, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
     }
 }

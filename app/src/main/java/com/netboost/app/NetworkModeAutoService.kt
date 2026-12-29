@@ -15,13 +15,13 @@ object ModeAutoClicker {
     @Volatile
     var expiresAt: Long = 0L
     @Volatile
-    var step: Int = 0 // 0=idle, 1=open spinner, 2=select item
+    var step: Int = 0
     @Volatile
     var scrollAttempts: Int = 0
 
     fun arm(targetRadioInfoLabel: String) {
         pendingLabel = targetRadioInfoLabel
-        expiresAt = System.currentTimeMillis() + 12_000L
+        expiresAt = System.currentTimeMillis() + 14_000L
         step = 1
         scrollAttempts = 0
     }
@@ -69,8 +69,8 @@ class NetworkModeAutoService : AccessibilityService() {
             for (root in roots) {
                 val spinner = findPreferredNetworkSpinner(root)
                 if (spinner != null) {
-                    val currentText = extractNodeText(spinner)
-                    if (currentText.equals(target, ignoreCase = true)) {
+                    val currentText = normalize(extractNodeText(spinner))
+                    if (currentText.equals(normalize(target), ignoreCase = true)) {
                         ModeAutoClicker.clear()
                         handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 250L)
                         return
@@ -83,8 +83,7 @@ class NetworkModeAutoService : AccessibilityService() {
                     }
                 }
             }
-            // Spinner might be slightly below fold -> scroll down once
-            if (ModeAutoClicker.scrollAttempts < 3) {
+            if (ModeAutoClicker.scrollAttempts < 4) {
                 for (root in roots) {
                     val scrollable = findScrollable(root)
                     if (scrollable != null) {
@@ -107,14 +106,13 @@ class NetworkModeAutoService : AccessibilityService() {
                     }
                 }
             }
-            // Scroll popup dropdown list if target isn't visible yet
-            if (ModeAutoClicker.scrollAttempts < 10) {
+            if (ModeAutoClicker.scrollAttempts < 12) {
                 for (root in roots) {
                     val listNode = findPopupList(root)
                     if (listNode != null) {
                         lastActionTime = now
                         ModeAutoClicker.scrollAttempts++
-                        val dir = if (ModeAutoClicker.scrollAttempts <= 5) {
+                        val dir = if (ModeAutoClicker.scrollAttempts <= 6) {
                             AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
                         } else {
                             AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
@@ -130,6 +128,8 @@ class NetworkModeAutoService : AccessibilityService() {
     override fun onInterrupt() {
         ModeAutoClicker.clear()
     }
+
+    private fun normalize(s: String): String = s.replace('\u00A0', ' ').trim()
 
     private fun collectRoots(): List<AccessibilityNodeInfo> {
         val list = mutableListOf<AccessibilityNodeInfo>()
@@ -150,9 +150,8 @@ class NetworkModeAutoService : AccessibilityService() {
             }
         }
         if (spinners.isEmpty()) return null
-        // Skip "Phone 0" / "Phone 1" index spinner; pick the network type spinner
         val matched = spinners.firstOrNull { sp ->
-            val txt = extractNodeText(sp)
+            val txt = normalize(extractNodeText(sp))
             !txt.startsWith("Phone", ignoreCase = true) && (
                 txt.contains("NR", ignoreCase = true) ||
                     txt.contains("LTE", ignoreCase = true) ||
@@ -167,11 +166,12 @@ class NetworkModeAutoService : AccessibilityService() {
 
     private fun findExactTextNode(root: AccessibilityNodeInfo, target: String): AccessibilityNodeInfo? {
         var found: AccessibilityNodeInfo? = null
+        val normTarget = normalize(target)
         traverse(root) { node ->
             if (found != null) return@traverse
-            val txt = node.text?.toString()?.trim() ?: return@traverse
+            val txt = normalize(node.text?.toString() ?: return@traverse)
             val cls = node.className?.toString() ?: ""
-            if (txt.equals(target, ignoreCase = true) && !cls.contains("Spinner", ignoreCase = true)) {
+            if (txt.equals(normTarget, ignoreCase = true) && !cls.contains("Spinner", ignoreCase = true)) {
                 found = node
             }
         }

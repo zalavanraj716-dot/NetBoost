@@ -6,8 +6,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.telephony.CellSignalStrengthNr
 import android.telephony.TelephonyManager
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -15,6 +17,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.Inet4Address
@@ -36,15 +39,6 @@ data class NetworkModeOption(
     val isPrimary: Boolean = false
 )
 
-data class BandOption(
-    val id: String,
-    val code: String,
-    val freq: String,
-    val speedTag: String,
-    val is5G: Boolean,
-    val isDefault: Boolean = false
-)
-
 val ALL_NETWORK_MODES = listOf(
     NetworkModeOption("nr_only", "NR only", "Only 5G Lock", "NR only", 23, isPrimary = true),
     NetworkModeOption("nr_lte", "NR/LTE", "5G + 4G Fast", "NR/LTE", 24, isPrimary = true),
@@ -57,21 +51,6 @@ val ALL_NETWORK_MODES = listOf(
     NetworkModeOption("nr_lte_all", "NR/LTE/TDSCDMA/GSM/WCDMA", "All Modes", "NR/LTE/TDSCDMA/GSM/WCDMA", 32),
     NetworkModeOption("lte_wcdma", "LTE/WCDMA", "4G + 3G", "LTE/WCDMA", 12),
     NetworkModeOption("lte_gsm_wcdma", "LTE/GSM/WCDMA", "4G Auto", "LTE/GSM/WCDMA", 9)
-)
-
-val HIGH_MBPS_BANDS = listOf(
-    BandOption("band_default", "Default (Auto)", "All 5G + 4G Bands", "Auto CA", is5G = true, isDefault = true),
-    BandOption("n78", "5G n78", "3500 MHz", "Ultra High Mbps", is5G = true),
-    BandOption("n28", "5G n28", "700 MHz", "Strong Indoor 5G", is5G = true),
-    BandOption("n77", "5G n77", "3700 MHz", "High Speed C-Band", is5G = true),
-    BandOption("n41", "5G n41", "2500 MHz", "Fast Mid-Band", is5G = true),
-    BandOption("n258", "5G n258", "26 GHz", "mmWave Max", is5G = true),
-    BandOption("b40", "4G Band 40", "2300 MHz", "High Mbps 4G", is5G = false),
-    BandOption("b3", "4G Band 3", "1800 MHz", "Fast Balanced", is5G = false),
-    BandOption("b41", "4G Band 41", "2500 MHz", "High Speed TDD", is5G = false),
-    BandOption("b1", "4G Band 1", "2100 MHz", "Fast FDD", is5G = false),
-    BandOption("b5", "4G Band 5", "850 MHz", "Indoor Range", is5G = false),
-    BandOption("b8", "4G Band 8", "900 MHz", "Wide Coverage", is5G = false)
 )
 
 data class NetworkStatusInfo(
@@ -88,7 +67,7 @@ data class NetworkStatusInfo(
 
 data class SpeedTestState(
     val isRunning: Boolean = false,
-    val phase: String = "Ready for test",
+    val phase: String = "Test karva mate taiyar",
     val liveMbps: Double = 0.0,
     val peakMbps: Double = 0.0,
     val pingMs: Long = 0L,
@@ -99,9 +78,14 @@ data class SpeedTestState(
 
 object SpeedTestEngine {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val dispatcher = Dispatcher().apply {
+        maxRequests = 32
+        maxRequestsPerHost = 16
+    }
     private val client = OkHttpClient.Builder()
+        .dispatcher(dispatcher)
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
     private val _state = MutableStateFlow(SpeedTestState())
@@ -111,13 +95,13 @@ object SpeedTestEngine {
     fun startTest() {
         if (_state.value.isRunning) return
         activeJob = scope.launch {
-            _state.value = SpeedTestState(isRunning = true, phase = "Testing Ping & Jitter...", progress = 0.1f)
+            _state.value = SpeedTestState(isRunning = true, phase = "Ping ane Jitter mapay che...", progress = 0.08f)
             try {
                 val pings = mutableListOf<Long>()
                 repeat(5) {
                     val p = measureTcpPing("1.1.1.1", 443)
                     if (p > 0) pings.add(p)
-                    delay(80)
+                    delay(70)
                 }
                 val avgPing = if (pings.isNotEmpty()) pings.average().toLong() else -1L
                 val jitter = if (pings.size >= 2) {
@@ -127,67 +111,83 @@ object SpeedTestEngine {
                 _state.value = _state.value.copy(
                     pingMs = avgPing.coerceAtLeast(0L),
                     jitterMs = jitter,
-                    phase = "4-Thread Download Test...",
-                    progress = 0.25f
+                    phase = "6-Thread 5G Speed Test (6s)...",
+                    progress = 0.15f
                 )
 
-                val totalTarget = 10_000_000L
+                val durationMs = 6000L
                 val downloaded = AtomicLong(0L)
                 val startTime = System.currentTimeMillis()
                 var peak = 0.0
+                var lastBytes = 0L
+                var lastTick = startTime
 
-                val ticker = launch {
-                    while (isActive) {
-                        delay(200)
-                        val elapsedSec = ((System.currentTimeMillis() - startTime).coerceAtLeast(150L)) / 1000.0
-                        val bytes = downloaded.get()
-                        val mbps = (bytes * 8.0) / (elapsedSec * 1_000_000.0)
-                        if (mbps > peak) peak = mbps
-                        val prog = 0.25f + (bytes.toFloat() / totalTarget.toFloat()).coerceIn(0f, 1f) * 0.75f
-                        _state.value = _state.value.copy(liveMbps = mbps, peakMbps = peak, progress = prog)
-                    }
-                }
-
-                try {
-                    (1..4).map {
+                val workerScopeJob = launch {
+                    val workers = (1..6).map {
                         async(Dispatchers.IO) {
-                            val req = Request.Builder()
-                                .url("https://speed.cloudflare.com/__down?bytes=2500000")
-                                .header("Cache-Control", "no-cache")
-                                .build()
-                            client.newCall(req).execute().use { resp ->
-                                val input = resp.body?.byteStream() ?: return@async
-                                val buf = ByteArray(16 * 1024)
-                                while (isActive) {
-                                    val r = input.read(buf)
-                                    if (r == -1) break
-                                    downloaded.addAndGet(r.toLong())
+                            try {
+                                val req = Request.Builder()
+                                    .url("https://speed.cloudflare.com/__down?bytes=25000000")
+                                    .header("Cache-Control", "no-cache")
+                                    .header("Accept-Encoding", "identity")
+                                    .build()
+                                client.newCall(req).execute().use { resp ->
+                                    val input = resp.body?.byteStream() ?: return@async
+                                    val buf = ByteArray(64 * 1024)
+                                    while (isActive) {
+                                        val r = input.read(buf)
+                                        if (r == -1) break
+                                        downloaded.addAndGet(r.toLong())
+                                    }
                                 }
+                            } catch (_: Exception) {
                             }
                         }
-                    }.awaitAll()
-                } finally {
-                    ticker.cancel()
+                    }
+                    workers.awaitAll()
                 }
 
-                val elapsedSec = ((System.currentTimeMillis() - startTime).coerceAtLeast(150L)) / 1000.0
-                val finalMbps = (downloaded.get() * 8.0) / (elapsedSec * 1_000_000.0)
+                while (isActive) {
+                    delay(250)
+                    val now = System.currentTimeMillis()
+                    val elapsed = now - startTime
+                    val curBytes = downloaded.get()
+                    val dtSec = ((now - lastTick).coerceAtLeast(100L)) / 1000.0
+                    val instantMbps = ((curBytes - lastBytes) * 8.0) / (dtSec * 1_000_000.0)
+                    if (instantMbps > peak) peak = instantMbps
+                    lastBytes = curBytes
+                    lastTick = now
+
+                    val avgMbps = (curBytes * 8.0) / ((elapsed.coerceAtLeast(250L) / 1000.0) * 1_000_000.0)
+                    val prog = 0.15f + (elapsed.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) * 0.85f
+                    _state.value = _state.value.copy(
+                        liveMbps = if (instantMbps > 0.1) instantMbps else avgMbps,
+                        peakMbps = peak,
+                        progress = prog
+                    )
+                    if (elapsed >= durationMs || !workerScopeJob.isActive) break
+                }
+
+                workerScopeJob.cancel()
+                val totalSec = ((System.currentTimeMillis() - startTime).coerceAtLeast(250L)) / 1000.0
+                val finalMbps = (downloaded.get() * 8.0) / (totalSec * 1_000_000.0)
                 if (finalMbps > peak) peak = finalMbps
+
                 _state.value = _state.value.copy(
                     isRunning = false,
-                    phase = "Test Completed",
+                    phase = "Test Purna (${formatBytes(downloaded.get())} used)",
                     liveMbps = finalMbps,
                     peakMbps = peak,
                     progress = 1f,
-                    error = null
+                    error = if (downloaded.get() == 0L) "Server connect na thayu" else null
                 )
             } catch (ce: CancellationException) {
-                _state.value = _state.value.copy(isRunning = false, phase = "Stopped", progress = 0f)
+                _state.value = _state.value.copy(isRunning = false, phase = "Test bandh karyu", progress = 0f)
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     isRunning = false,
-                    phase = "Test Failed",
-                    error = e.message ?: "Check internet"
+                    phase = "Test fail thayu",
+                    error = e.message ?: "Internet check karo"
                 )
             }
         }
@@ -234,9 +234,11 @@ fun readNetworkStatus(context: Context): NetworkStatusInfo {
             if (ss != null) {
                 level = ss.level.coerceIn(0, 4)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val cellSs = ss.cellSignalStrengths.firstOrNull()
-                    if (cellSs != null && cellSs.dbm in -140..-40) {
-                        dbm = cellSs.dbm
+                    val nrCell = ss.cellSignalStrengths.filterIsInstance<CellSignalStrengthNr>().firstOrNull()
+                    val bestCell = nrCell ?: ss.cellSignalStrengths.firstOrNull()
+                    val rawDbm = if (nrCell != null && nrCell.ssRsrp in -140..-40) nrCell.ssRsrp else bestCell?.dbm
+                    if (rawDbm != null && rawDbm in -140..-40) {
+                        dbm = rawDbm
                     }
                 }
             }
@@ -315,7 +317,6 @@ fun applyNetworkModeQuick(context: Context, option: NetworkModeOption) {
     context.getSharedPreferences("netboost_5g", Context.MODE_PRIVATE)
         .edit().putString("selected_mode_id", option.id).apply()
 
-    // Try silent root apply first if device is rooted
     if (tryRootApplyMode(option.rootModeCode)) {
         Toast.makeText(context, "${option.title} Root thi apply thai gayu!", Toast.LENGTH_SHORT).show()
         return
@@ -331,36 +332,24 @@ fun applyNetworkModeQuick(context: Context, option: NetworkModeOption) {
     openRadioInfoSafe(context)
 }
 
-fun openBandSelectionMenu(context: Context, band: BandOption) {
-    context.getSharedPreferences("netboost_5g", Context.MODE_PRIVATE)
-        .edit().putString("selected_band_id", band.id).apply()
-
-    val msg = if (band.isDefault) {
-        "Band menu mathi 'Automatic / All Bands' select karo"
-    } else {
-        "Target Band: ${band.code} (${band.freq} - ${band.speedTag})"
+fun openDialerCode(context: Context, code: String) {
+    try {
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(code)))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, "Dialer ma aa code lakho: $code", Toast.LENGTH_LONG).show()
     }
+}
 
-    val bandIntents = listOf(
-        Intent(Intent.ACTION_MAIN).setClassName("com.samsung.android.app.telephonyui", "com.samsung.android.app.telephonyui.hiddennetworksetting.MainActivity"),
-        Intent(Intent.ACTION_MAIN).setClassName("com.samsung.android.app.telephonyui", "com.samsung.android.app.telephonyui.netsettings.ui.BandSelectionActivity"),
-        Intent(Intent.ACTION_MAIN).setClassName("com.mediatek.engineermode", "com.mediatek.engineermode.bandselect.BandSelect"),
-        Intent(Intent.ACTION_MAIN).setClassName("com.mediatek.engineermode", "com.mediatek.engineermode.EngineerMode"),
-        Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.BandMode")
-    )
-
-    for (intent in bandIntents) {
-        try {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-            return
-        } catch (_: Exception) {
-        }
+fun openAppInfoForRestrictedSettings(context: Context) {
+    try {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        Toast.makeText(context, "Upar 3 dots -> 'Allow restricted settings' karo, pachi Accessibility ON karo", Toast.LENGTH_LONG).show()
+    } catch (_: Exception) {
     }
-
-    Toast.makeText(context, "$msg (Band Menu lock che -> RadioInfo khulyu)", Toast.LENGTH_LONG).show()
-    openRadioInfoSafe(context)
 }
 
 fun openRadioInfoSafe(context: Context) {

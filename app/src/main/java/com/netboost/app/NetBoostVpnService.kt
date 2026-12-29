@@ -187,7 +187,7 @@ class NetBoostVpnService : VpnService() {
         }
         vpnInterface = pfd
         VpnStateHolder.updateActiveMode(VpnMode.FIREWALL_BLOCKLIST)
-        promoteForeground("NetBoost Firewall ચાલુ", "$addedCount એપ્સનું બેકગ્રાઉન્ડ નેટ બ્લોક છે")
+        promoteForeground("NetBoost Firewall ON", "$addedCount apps blocked")
         drainBlackhole(pfd)
     }
 
@@ -222,7 +222,7 @@ class NetBoostVpnService : VpnService() {
         }
         vpnInterface = pfd
         VpnStateHolder.updateActiveMode(VpnMode.FIREWALL_GAMING)
-        promoteForeground("Gaming Boost Mode ચાલુ", "માત્ર $allowedCount પસંદ કરેલી એપ્સને ફુલ નેટ સ્પીડ")
+        promoteForeground("Gaming Boost ON", "Full speed for $allowedCount selected apps")
         drainBlackhole(pfd)
     }
 
@@ -238,6 +238,16 @@ class NetBoostVpnService : VpnService() {
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun ipv6FallbackFor(ipv4: String): String = when (ipv4) {
+        "1.1.1.1" -> "2606:4700:4700::1111"
+        "8.8.8.8" -> "2001:4860:4860::8888"
+        "94.140.14.14" -> "2a10:50c0::ad1:ff"
+        "9.9.9.9" -> "2620:fe::fe"
+        "45.90.28.0" -> "2a07:a8c0::"
+        "208.67.222.222" -> "2620:119:35::35"
+        else -> "2606:4700:4700::1111"
     }
 
     private fun startFastDns() {
@@ -259,12 +269,13 @@ class NetBoostVpnService : VpnService() {
         }
         vpnInterface = pfd
         VpnStateHolder.updateActiveMode(VpnMode.FAST_DNS)
-        promoteForeground("NetBoost Fast DNS ચાલુ", "$dnsName ($upstreamIp)")
+        promoteForeground("NetBoost Fast DNS ON", "$dnsName ($upstreamIp)")
 
         workerJob = scope.launch {
             val input = FileInputStream(pfd.fileDescriptor)
             val output = FileOutputStream(pfd.fileDescriptor)
-            val upstreamAddr = InetAddress.getByName(upstreamIp)
+            val upstreamV4 = try { InetAddress.getByName(upstreamIp) } catch (_: Exception) { null }
+            val upstreamV6 = try { InetAddress.getByName(ipv6FallbackFor(upstreamIp)) } catch (_: Exception) { null }
             val buf = ByteArray(4096)
 
             try {
@@ -272,14 +283,35 @@ class NetBoostVpnService : VpnService() {
                     val len = input.read(buf)
                     if (len <= 0) continue
                     val packetCopy = buf.copyOf(len)
-                    launch { handleDnsPacket(packetCopy, upstreamAddr, output) }
+                    launch { handleDnsPacket(packetCopy, upstreamV4, upstreamV6, output) }
                 }
             } catch (_: Exception) {
             }
         }
     }
 
-    private fun handleDnsPacket(pkt: ByteArray, upstreamAddr: InetAddress, output: FileOutputStream) {
+    private fun queryUpstream(query: ByteArray, addr: InetAddress?, respBuf: ByteArray): Int {
+        if (addr == null) return -1
+        return try {
+            DatagramSocket().use { sock ->
+                protect(sock)
+                sock.soTimeout = 2000
+                sock.send(DatagramPacket(query, query.size, addr, 53))
+                val recv = DatagramPacket(respBuf, respBuf.size)
+                sock.receive(recv)
+                recv.length
+            }
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
+    private fun handleDnsPacket(
+        pkt: ByteArray,
+        upstreamV4: InetAddress?,
+        upstreamV6: InetAddress?,
+        output: FileOutputStream
+    ) {
         if (pkt.size < 28) return
         val version = (pkt[0].toInt() ushr 4) and 0x0F
         if (version != 4) return
@@ -299,19 +331,11 @@ class NetBoostVpnService : VpnService() {
         val dnsQuery = pkt.copyOfRange(ihl + 8, ihl + 8 + payloadLen)
         val respBuf = ByteArray(2048)
 
-        val respLen = try {
-            DatagramSocket().use { sock ->
-                protect(sock)
-                sock.soTimeout = 3000
-                sock.send(DatagramPacket(dnsQuery, dnsQuery.size, upstreamAddr, 53))
-                val recv = DatagramPacket(respBuf, respBuf.size)
-                sock.receive(recv)
-                recv.length
-            }
-        } catch (_: Exception) {
-            return
+        // Try IPv6 first on Jio IPv6 networks, fallback to IPv4 (or vice versa)
+        var respLen = queryUpstream(dnsQuery, upstreamV6, respBuf)
+        if (respLen <= 0) {
+            respLen = queryUpstream(dnsQuery, upstreamV4, respBuf)
         }
-
         if (respLen <= 0) return
 
         val totalLen = 20 + 8 + respLen
@@ -348,6 +372,10 @@ class NetBoostVpnService : VpnService() {
 
         System.arraycopy(respBuf, 0, reply, 28, respLen)
 
+        val udpChecksum = calculateUdpChecksum(reply, 20, replyUdpLen)
+        reply[26] = ((udpChecksum ushr 8) and 0xFF).toByte()
+        reply[27] = (udpChecksum and 0xFF).toByte()
+
         synchronized(writeLock) {
             try { output.write(reply) } catch (_: Exception) {}
         }
@@ -363,6 +391,27 @@ class NetBoostVpnService : VpnService() {
         }
         while ((sum ushr 16) != 0) sum = (sum and 0xFFFF) + (sum ushr 16)
         return sum.inv() and 0xFFFF
+    }
+
+    private fun calculateUdpChecksum(pkt: ByteArray, udpOffset: Int, udpLen: Int): Int {
+        var sum = 0
+        // Pseudo-header: src IP + dst IP
+        for (i in 12 until 20 step 2) {
+            sum += ((pkt[i].toInt() and 0xFF) shl 8) or (pkt[i + 1].toInt() and 0xFF)
+        }
+        sum += 17 // UDP protocol
+        sum += udpLen
+        var i = udpOffset
+        val end = udpOffset + udpLen
+        while (i < end) {
+            val high = pkt[i].toInt() and 0xFF
+            val low = if (i + 1 < end) (pkt[i + 1].toInt() and 0xFF) else 0
+            sum += (high shl 8) or low
+            i += 2
+        }
+        while ((sum ushr 16) != 0) sum = (sum and 0xFFFF) + (sum ushr 16)
+        val res = sum.inv() and 0xFFFF
+        return if (res == 0) 0xFFFF else res
     }
 
     private fun createChannel() {
@@ -389,7 +438,7 @@ class NetBoostVpnService : VpnService() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openPi)
-            .addAction(0, "બંધ કરો", stopPi)
+            .addAction(0, "Bandh Karo", stopPi)
             .build()
     }
 

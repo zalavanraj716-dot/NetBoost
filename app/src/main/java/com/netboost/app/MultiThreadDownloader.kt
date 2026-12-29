@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -59,7 +61,13 @@ object DownloadManagerEngine {
     private const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val dispatcher = Dispatcher().apply {
+        maxRequests = 64
+        maxRequestsPerHost = 32
+    }
     private val client = OkHttpClient.Builder()
+        .dispatcher(dispatcher)
+        .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -134,7 +142,7 @@ object DownloadManagerEngine {
                 throw ce
             } catch (e: Exception) {
                 updateItem(id) {
-                    it.copy(status = DownloadStatus.ERROR, speedBytesPerSec = 0L, errorMessage = e.message ?: "ડાઉનલોડ ફેલ થયું")
+                    it.copy(status = DownloadStatus.ERROR, speedBytesPerSec = 0L, errorMessage = e.message ?: "Download fail thayu")
                 }
             }
         }
@@ -180,7 +188,7 @@ object DownloadManagerEngine {
                 throw ce
             } catch (e: Exception) {
                 updateItem(id) {
-                    it.copy(status = DownloadStatus.ERROR, speedBytesPerSec = 0L, errorMessage = e.message ?: "રીઝ્યુમ ફેલ થયું")
+                    it.copy(status = DownloadStatus.ERROR, speedBytesPerSec = 0L, errorMessage = e.message ?: "Resume fail thayu")
                 }
             }
         }
@@ -212,7 +220,7 @@ object DownloadManagerEngine {
             var lastBytes = downloadedAtomic.get()
             var lastTime = System.currentTimeMillis()
             while (isActive) {
-                delay(400)
+                delay(350)
                 val nowBytes = downloadedAtomic.get()
                 val nowTime = System.currentTimeMillis()
                 val dt = (nowTime - lastTime).coerceAtLeast(1L)
@@ -242,6 +250,7 @@ object DownloadManagerEngine {
                                 val req = Request.Builder()
                                     .url(url)
                                     .header("User-Agent", UA)
+                                    .header("Accept-Encoding", "identity")
                                     .header("Range", "bytes=$resumeFrom-$end")
                                     .build()
                                 client.newCall(req).execute().use { resp ->
@@ -249,7 +258,7 @@ object DownloadManagerEngine {
                                     val input = resp.body?.byteStream() ?: throw RuntimeException("Empty body")
                                     RandomAccessFile(tempFile, "rw").use { raf ->
                                         raf.seek(resumeFrom)
-                                        val buf = ByteArray(16 * 1024)
+                                        val buf = ByteArray(64 * 1024)
                                         while (isActive) {
                                             val read = input.read(buf)
                                             if (read == -1) break
@@ -265,18 +274,22 @@ object DownloadManagerEngine {
                             } catch (e: Exception) {
                                 attempt++
                                 if (attempt >= 3) throw e
-                                delay(1500L)
+                                delay(1200L)
                             }
                         }
                     }
                 }.awaitAll()
             } else {
-                val req = Request.Builder().url(url).header("User-Agent", UA).build()
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", UA)
+                    .header("Accept-Encoding", "identity")
+                    .build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}")
                     val input = resp.body?.byteStream() ?: throw RuntimeException("Empty body")
                     FileOutputStream(tempFile).use { fos ->
-                        val buf = ByteArray(16 * 1024)
+                        val buf = ByteArray(64 * 1024)
                         while (isActive) {
                             val read = input.read(buf)
                             if (read == -1) break
@@ -314,7 +327,12 @@ object DownloadManagerEngine {
 
     private fun probeUrl(url: String): ProbeResult {
         try {
-            val rangeReq = Request.Builder().url(url).header("User-Agent", UA).header("Range", "bytes=0-0").build()
+            val rangeReq = Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+                .header("Accept-Encoding", "identity")
+                .header("Range", "bytes=0-0")
+                .build()
             client.newCall(rangeReq).execute().use { resp ->
                 val finalUrl = resp.request.url.toString()
                 val name = sanitizeFileName(URLUtil.guessFileName(finalUrl, resp.header("Content-Disposition"), resp.header("Content-Type")))
@@ -332,7 +350,12 @@ object DownloadManagerEngine {
         }
 
         try {
-            val headReq = Request.Builder().url(url).head().header("User-Agent", UA).build()
+            val headReq = Request.Builder()
+                .url(url)
+                .head()
+                .header("User-Agent", UA)
+                .header("Accept-Encoding", "identity")
+                .build()
             client.newCall(headReq).execute().use { resp ->
                 val finalUrl = resp.request.url.toString()
                 val name = sanitizeFileName(URLUtil.guessFileName(finalUrl, resp.header("Content-Disposition"), resp.header("Content-Type")))
