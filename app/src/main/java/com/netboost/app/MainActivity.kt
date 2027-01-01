@@ -293,7 +293,7 @@ fun NetBoostProApp() {
             ) { innerPadding ->
                 Box(Modifier.fillMaxSize().background(bgBrush).padding(innerPadding)) {
                     when (selectedTab) {
-                        0 -> DashboardScreen(onOpenTab = { selectedTab = it })
+                        0 -> DashboardScreen(onOpenTab = { selectedTab = it }, onRunAutoBoost = { AutoLaunchBoost.runOnLaunch(context as Activity, autoVpnLauncher, force = true) { pendingAutoDns = true } })
                         1 -> PingAndDnsScreen()
                         2 -> IdmDownloaderScreen()
                         3 -> FirewallScreen()
@@ -323,7 +323,7 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
 }
 
 @Composable
-fun DashboardScreen(onOpenTab: (Int) -> Unit) {
+fun DashboardScreen(onOpenTab: (Int) -> Unit, onRunAutoBoost: () -> Unit = {}) {
     val context = LocalContext.current
     val g = LocalGlass.current
     val speedTest by SpeedTestEngine.state.collectAsState()
@@ -503,7 +503,7 @@ fun DashboardScreen(onOpenTab: (Int) -> Unit) {
                         autoDns = it
                         AutoLaunchBoost.setAutoDnsEnabled(context, it)
                         if (it && act != null) {
-                            AutoLaunchBoost.runOnLaunch(act, autoVpnLauncher, force = true) { pendingAutoDns = true }
+                            onRunAutoBoost()
                         }
                     }
                 )
@@ -525,7 +525,7 @@ fun DashboardScreen(onOpenTab: (Int) -> Unit) {
             if (act != null) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { AutoLaunchBoost.runOnLaunch(act, autoVpnLauncher, force = true) { pendingAutoDns = true } },
+                    onClick = { onRunAutoBoost() },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, g.accent)
