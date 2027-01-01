@@ -131,6 +131,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         VpnStateHolder.ensureLoaded(applicationContext)
+        AppUpdater.syncSavedApk(applicationContext)
         handleIncomingIntent(intent)
         setContent { NetBoostProApp() }
     }
@@ -138,6 +139,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppUpdater.syncSavedApk(applicationContext)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -236,7 +242,7 @@ fun NetBoostProApp() {
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text("NetBoost Pro", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                                Text("v2.4 • Network & Speed Suite", fontSize = 10.sp, color = palette.textSecondary)
+                                Text("v2.5 • Network & Speed Suite", fontSize = 10.sp, color = palette.textSecondary)
                             }
                         }
                         Row(
