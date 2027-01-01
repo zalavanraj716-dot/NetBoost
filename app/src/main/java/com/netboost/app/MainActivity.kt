@@ -141,6 +141,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == AutoLaunchBoost.ACTION_AUTO_BOOST) {
+            SharedLinkBus.incomingUrl.value = "__AUTO_BOOST__"
+            return
+        }
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val shared = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
             val match = Regex("https?://\\S+").find(shared)?.value
@@ -163,7 +167,20 @@ fun NetBoostProApp() {
     var showUpdateDialog by remember { mutableStateOf(false) }
     val sharedUrl by SharedLinkBus.incomingUrl.collectAsState()
 
-    LaunchedEffect(Unit) { AppUpdater.checkForUpdate(context, silent = true) }
+    var pendingAutoDns by remember { mutableStateOf(false) }
+    val autoVpnLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK && pendingAutoDns) {
+            NetBoostVpnService.sendAction(context, NetBoostVpnService.ACTION_START_DNS)
+        }
+        pendingAutoDns = false
+    }
+    LaunchedEffect(Unit) {
+        AppUpdater.checkForUpdate(context, silent = true)
+        val act = context as? Activity
+        if (act != null) {
+            AutoLaunchBoost.runOnLaunch(act, autoVpnLauncher) { pendingAutoDns = true }
+        }
+    }
 
     LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank()) {
@@ -219,7 +236,7 @@ fun NetBoostProApp() {
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text("NetBoost Pro", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                                Text("v2.2 • Network & Speed Suite", fontSize = 10.sp, color = palette.textSecondary)
+                                Text("v2.4 • Network & Speed Suite", fontSize = 10.sp, color = palette.textSecondary)
                             }
                         }
                         Row(
@@ -470,6 +487,57 @@ fun DashboardScreen(onOpenTab: (Int) -> Unit) {
         }
 
         GlassCard {
+            var autoDns by remember { mutableStateOf(AutoLaunchBoost.isAutoDnsEnabled(context)) }
+            var smartNet by remember { mutableStateOf(AutoLaunchBoost.isSmartNetworkEnabled(context)) }
+            val autoStatus by remember { mutableStateOf(AutoLaunchBoost.lastStatus(context)) }
+            val act = context as? Activity
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Auto-Connect on Open", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = g.textPrimary)
+                    Text("એપ ખૂલે તરત સૌથી ફાસ્ટ DNS કનેક્ટ થાય ($autoStatus)", fontSize = 11.sp, color = g.textSecondary)
+                }
+                Switch(
+                    checked = autoDns,
+                    onCheckedChange = {
+                        autoDns = it
+                        AutoLaunchBoost.setAutoDnsEnabled(context, it)
+                        if (it && act != null) {
+                            AutoLaunchBoost.runOnLaunch(act, autoVpnLauncher, force = true) { pendingAutoDns = true }
+                        }
+                    }
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Strong Network Check", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = g.textPrimary)
+                    Text("5G/Wi-Fi સિગ્નલ સ્થિતિ તપાસી શ્રેષ્ઠ પ્રોફાઈલ નોંધે", fontSize = 11.sp, color = g.textSecondary)
+                }
+                Switch(
+                    checked = smartNet,
+                    onCheckedChange = {
+                        smartNet = it
+                        AutoLaunchBoost.setSmartNetworkEnabled(context, it)
+                    }
+                )
+            }
+            if (act != null) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { AutoLaunchBoost.runOnLaunch(act, autoVpnLauncher, force = true) { pendingAutoDns = true } },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, g.accent)
+                ) {
+                    Icon(Icons.Rounded.Bolt, null, tint = g.accent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("હમણાં Auto Fast DNS ચલાવો", fontSize = 12.sp, color = g.accent)
+                }
+            }
+        }
+
+        GlassCard {
             Text("સ્પીડ મોનિટર ટૂલ્સ", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = g.textPrimary)
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -701,7 +769,7 @@ fun IdmDownloaderScreen() {
     val incoming by SharedLinkBus.incomingUrl.collectAsState()
 
     LaunchedEffect(incoming) {
-        if (!incoming.isNullOrBlank()) {
+        if (!incoming.isNullOrBlank() && incoming != "__AUTO_BOOST__") {
             urlInput = incoming!!
             SharedLinkBus.incomingUrl.value = null
             Toast.makeText(context, "શેર કરેલી લિંક ઉમેરાઈ ગઈ!", Toast.LENGTH_SHORT).show()
