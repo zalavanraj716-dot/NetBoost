@@ -242,7 +242,7 @@ fun NetBoostProApp() {
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text("NetBoost Pro", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                                Text("v2.5 • Network & Speed Suite", fontSize = 10.sp, color = palette.textSecondary)
+                                Text("v2.6 • Network & Speed Suite", fontSize = 10.sp, color = palette.textSecondary)
                             }
                         }
                         Row(
