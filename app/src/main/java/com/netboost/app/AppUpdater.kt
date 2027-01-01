@@ -95,15 +95,16 @@ object AppUpdater {
             return
         }
 
+        val validFile = file ?: return
         val canInstall = canInstallPackages(context)
         val tagLabel = savedTag ?: "latest"
         _state.value = _state.value.copy(
             currentVersion = curVer,
-            savedApkPath = file.absolutePath,
+            savedApkPath = validFile.absolutePath,
             awaitingInstallPermission = !canInstall,
             downloadProgress = 1f,
-            downloadedBytes = file.length(),
-            totalBytes = file.length(),
+            downloadedBytes = validFile.length(),
+            totalBytes = validFile.length(),
             error = null,
             statusMessage = if (canInstall) {
                 "APK ($tagLabel) ડાઉનલોડ થયેલી છે — સીધું Install દબાવો!"
