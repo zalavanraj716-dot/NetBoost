@@ -194,9 +194,11 @@ class NetBoostVpnService : VpnService() {
     private fun startGamingWhitelistFirewall() {
         stopVpn()
         val allowed = VpnStateHolder.gamingWhitelist.value
+        val dnsIp = VpnStateHolder.selectedDnsIp.value.ifBlank { "1.1.1.1" }
         val builder = Builder()
             .setSession("NetBoost Gaming Boost")
             .addAddress("10.9.0.2", 32)
+            .addDnsServer(dnsIp)
             .addRoute("0.0.0.0", 0)
 
         try {

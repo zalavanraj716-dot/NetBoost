@@ -1120,7 +1120,10 @@ fun FirewallScreen() {
             Button(
                 onClick = {
                     if (isGamingOn) NetBoostVpnService.sendAction(context, NetBoostVpnService.ACTION_STOP)
-                    else requestAction(NetBoostVpnService.ACTION_START_GAMING)
+                    else {
+                        VpnStateHolder.setDns(context, "Cloudflare DNS", "1.1.1.1")
+                        requestAction(NetBoostVpnService.ACTION_START_GAMING)
+                    }
                 },
                 modifier = Modifier.fillMaxWidth().height(46.dp),
                 shape = RoundedCornerShape(14.dp),
